@@ -1,0 +1,50 @@
+# Sanitized compose version of the working Docker CLI setup.
+# NOT what runs on the server today (that's two `docker run` commands, see
+# docs/configuration.md). This translation has not been tested yet.
+#
+# Usage:
+#   cp gluetun.env.example gluetun.env   # fill in, chmod 600, never commit
+#   cp qbittorrent.env.example qbittorrent.env
+#   docker compose up -d
+
+services:
+  gluetun:
+    image: qmcgaw/gluetun:latest        # pin a version tag once tested
+    container_name: gluetun
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    env_file: ./gluetun.env
+    # environment:
+      # Optional: push the forwarded port into qBittorrent automatically.
+      # Adapted from the Gluetun wiki example (port changed 8080 -> 8090).
+      # Requires qBittorrent's "Bypass authentication for clients on localhost".
+      # - VPN_PORT_FORWARDING_UP_COMMAND=/bin/sh -c 'wget -O- -nv --retry-connrefused --post-data "json={\"listen_port\":{{PORT}},\"current_network_interface\":\"{{VPN_INTERFACE}}\",\"random_port\":false,\"upnp\":false}" http://127.0.0.1:8090/api/v2/app/setPreferences'
+      # - VPN_PORT_FORWARDING_DOWN_COMMAND=/bin/sh -c 'wget -O- -nv --retry-connrefused --post-data "json={\"listen_port\":0,\"current_network_interface\":\"lo\"}" http://127.0.0.1:8090/api/v2/app/setPreferences'
+    ports:
+      - "8090:8090/tcp"    # qBittorrent WebUI (published here, not on qbittorrent)
+      # - "8388:8388/tcp"  # Shadowsocks: only if SHADOWSOCKS=on
+      # - "8388:8388/udp"
+      # - "8888:8888/tcp"  # HTTP proxy: only if HTTPPROXY=on
+    volumes:
+      - /mnt/tank-mirror/gluetun-config:/gluetun
+    restart: unless-stopped
+
+  qbittorrent:
+    image: lscr.io/linuxserver/qbittorrent:latest
+    container_name: qbittorrent
+    network_mode: "service:gluetun"     # same as --network container:gluetun
+    depends_on:
+      gluetun:
+        condition: service_healthy      # Gluetun ships its own healthcheck
+    environment:
+      - PUID=568                        # TrueNAS "apps" user
+      - PGID=568
+      - TZ=<your/timezone>
+      - WEBUI_PORT=8090
+    env_file: ./qbittorrent.env         # WEBUI_USERNAME / WEBUI_PASSWORD
+    volumes:
+      - /mnt/tank-mirror/qbittorrent-config:/config
+      - /mnt/tank-backup/downloads:/downloads
+    restart: unless-stopped
